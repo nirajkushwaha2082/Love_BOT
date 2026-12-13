@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LOVE-BOT</title>
+<meta name="claude:search" content="A cute 3D robot messenger that wakes up, shows facial expressions and delivers a personal note through speech bubbles. The visitor taps through the conversation with a robot voice and soft music, and can mute them. Dark futuristic design with purple, white and pink light.">
+<meta name="robots" content="noindex">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;600&display=swap" rel="stylesheet">
+<style>
+:root{--pink:#ff9ccf;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{background:#07040f radial-gradient(circle at 50% 35%,#2b1560,#07040f 70%);color:#f4f1ff;font:300 1rem/1.6 Sora,system-ui,sans-serif;overflow:hidden}
+main{height:100%;display:flex;flex-direction:column;max-width:40rem;margin:auto;padding:.8rem 1rem 1rem}
+header{display:flex;justify-content:space-between;align-items:center;font-weight:600;letter-spacing:.04em}
+#stage{flex:1;min-height:150px;position:relative;display:grid;place-items:center;font-size:5rem}
+#stage canvas{position:absolute;inset:0}
+#egg{position:absolute;z-index:1;width:44px;min-height:44px;padding:0;translate:-50% -50%;border:0;background:transparent}
+#egg:hover{background:transparent}
+#panel{max-height:60%;overflow-y:auto;background:#ffffff0d;border:1px solid #c9a8ff40;border-radius:1.4rem;padding:1.1rem;backdrop-filter:blur(12px);box-shadow:0 0 40px #8b5cf633}
+#bubble,#after{white-space:pre-line}
+#bubble{min-height:3.2em;font-size:1.05rem}
+#mission{list-style:none;margin-bottom:.8rem;font-size:.85rem}
+#mission li{display:flex;justify-content:space-between;gap:1rem;border-bottom:1px solid #c9a8ff26;padding:.25rem 0;text-align:right}
+#mission span{color:#b9a8e8}
+#mission b{font-weight:400}
+#actions{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:.8rem}
+#actions.choices button{width:100%}
+button{font:inherit;color:inherit;cursor:pointer;min-height:2.8rem;padding:.45rem 1.2rem;border-radius:99px;border:1px solid #c9a8ff80;background:#8b5cf62e;transition:background .3s,transform .2s}
+button:hover,button[aria-pressed=true]{background:#ff9ccf40;border-color:var(--pink)}
+button:active{transform:scale(.97)}
+button:focus-visible{outline:2px solid var(--pink);outline-offset:3px}
+#after{color:#c9bfe6;font-size:.85rem;margin-top:.8rem}
+.heart{position:fixed;bottom:-2rem;font-style:normal;pointer-events:none;animation:up 3s ease-in both}
+@keyframes up{to{translate:0 -110vh;opacity:0}}
+</style>
+</head>
+<body>
+<main>
+  <header><span>LOVE-BOT</span><button id="voice" type="button" aria-pressed="true">Sound on</button></header>
+  <div id="stage"><button id="egg" type="button" aria-label="Secret button"></button></div>
+  <section id="panel">
+    <ul id="mission" hidden>
+      <li><span>Mission</span><b>Deliver an important message.</b></li>
+      <li><span>Status</span><b>Slightly nervous.</b></li>
+      <li><span>Confidence</span><b id="conf">99%</b></li>
+      <li><span>Reason</span><b>Someone special.</b></li>
+    </ul>
+    <p id="bubble" aria-live="polite">Zzz… LOVE-BOT is sleeping.</p>
+    <div id="actions"><button id="wake" type="button">Wake LOVE-BOT</button></div>
+    <p id="after" hidden></p>
+  </section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const tween = (target, vars) => window.gsap && gsap.to(target, vars);
+
+/* ---------- Face: expressions drawn on a canvas, wrapped onto the head ---------- */
+const fc = document.createElement('canvas'); fc.width = 512; fc.height = 320;
+const f = fc.getContext('2d');
+let mood = 'sleep', talking = false, blink = false, tex;
+const oval = (x, y, rx, ry) => { f.beginPath(); f.ellipse(x, y, rx, ry, 0, 0, 7); f.fill(); };
+const line = fn => { f.beginPath(); fn(); f.stroke(); };
+function face() {
+  f.clearRect(0, 0, 512, 320);
+  f.shadowBlur = 0; f.fillStyle = '#0c0720';
+  f.beginPath(); f.moveTo(90, 0);
+  f.arcTo(512, 0, 512, 320, 90); f.arcTo(512, 320, 0, 320, 90); f.arcTo(0, 320, 0, 0, 90); f.arcTo(0, 0, 512, 0, 90); f.fill();
+  f.fillStyle = f.strokeStyle = f.shadowColor = mood === 'love' ? '#ff9ccf' : '#cdb4ff';
+  f.shadowBlur = 28; f.lineWidth = 18; f.lineCap = 'round';
+  [160, 352].forEach((x, i) => {
+    if (mood === 'sleep' || blink || (mood === 'wink' && i)) line(() => { f.moveTo(x - 34, 135); f.lineTo(x + 34, 135); });
+    else if (mood === 'happy') line(() => f.arc(x, 150, 36, Math.PI * 1.1, Math.PI * 1.9));
+    else if (mood === 'love') { f.beginPath(); f.moveTo(x, 168); f.bezierCurveTo(x - 70, 120, x - 30, 70, x, 112); f.bezierCurveTo(x + 30, 70, x + 70, 120, x, 168); f.fill(); }
+    else if (mood === 'shy') oval(x, 152, 22, 26);
+    else oval(x, 132, mood === 'nervous' && i ? 20 : 30, mood === 'nervous' && i ? 24 : 44);
+  });
+  if (talking) oval(256, 232, 22, 17);
+  else if (mood === 'nervous') line(() => { f.moveTo(212, 232); for (let i = 1; i <= 4; i++) f.lineTo(212 + i * 22, i % 2 ? 220 : 234); });
+  else if (mood !== 'sleep') line(() => f.arc(256, 212, 30, .2 * Math.PI, .8 * Math.PI));
+  if (mood === 'shy' || mood === 'love') { f.fillStyle = '#ff9ccf88'; oval(85, 208, 34, 17); oval(427, 208, 34, 17); }
+  if (mood === 'nervous') { f.fillStyle = '#8fd8ff'; oval(448, 80, 12, 20); }
+  if (tex) tex.needsUpdate = true;
+}
+const feel = m => { mood = m; face(); };
+face();
+setInterval(() => { blink = true; face(); setTimeout(() => { blink = false; face(); }, 130); }, 3800);
+
+/* ---------- 3D robot ---------- */
+let head, bot, wave = () => {};
+const look = { x: 0 };
+addEventListener('pointermove', e => look.x = e.clientX / innerWidth * 2 - 1);
+try {
+  const T = THREE, stage = $('#stage');
+  const scene = new T.Scene(), cam = new T.PerspectiveCamera(38, 1, .1, 100);
+  const gl = new T.WebGLRenderer({ antialias: true, alpha: true });
+  gl.setPixelRatio(Math.min(devicePixelRatio, 2)); stage.appendChild(gl.domElement);
+  scene.add(new T.HemisphereLight(0xffffff, 0x3a2070, .75));
+  const light = (color, power, x, y, z) => { const l = new T.PointLight(color, power, 20); l.position.set(x, y, z); scene.add(l); };
+  light(0xff7ac0, 1.1, -4, 1, 2); light(0x8b5cf6, 1.6, 4, 2, -1); light(0xffffff, .35, 0, 2, 5);
+  const white = new T.MeshStandardMaterial({ color: 0xeeeaff, roughness: .22, metalness: .25 });
+  const dark = new T.MeshStandardMaterial({ color: 0x5b39a8, roughness: .35, metalness: .6 });
+  const glow = new T.MeshBasicMaterial({ color: 0xff9ccf, side: T.DoubleSide });
+  const add = (parent, geo, mat, x = 0, y = 0, z = 0) => { const m = new T.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
+  const ball = r => new T.SphereGeometry(r, 48, 32), tube = (a, b, h) => new T.CylinderGeometry(a, b, h, 32);
+
+  bot = new T.Group(); scene.add(bot);
+  head = new T.Group(); head.position.y = .45; bot.add(head);
+  add(head, ball(1), white).scale.set(1.15, .95, 1);
+  tex = new T.CanvasTexture(fc);
+  add(head, new T.SphereGeometry(1.015, 48, 32, Math.PI / 2 - .85, 1.7, Math.PI / 2 - .55, 1.1),
+    new T.MeshBasicMaterial({ map: tex, transparent: true })).scale.set(1.15, .95, 1);
+  add(head, tube(.04, .04, .4), dark, 0, 1.1); add(head, ball(.12), glow, 0, 1.35);
+  [-1, 1].forEach(s => add(head, tube(.28, .28, .18), dark, s * 1.16).rotation.z = Math.PI / 2);
+  add(bot, ball(.7), white, 0, -1.2).scale.set(1, 1.02, .85);
+  add(bot, tube(.3, .38, .22), dark, 0, -.52);
+  const h = new T.Shape(); h.moveTo(0, -.16); h.bezierCurveTo(-.3, .04, -.14, .24, 0, .07); h.bezierCurveTo(.14, .24, .3, .04, 0, -.16);
+  add(bot, new T.ShapeGeometry(h), glow, 0, -1.12, .62);
+  const arm = s => {
+    const g = new T.Group(); g.position.set(s * .72, -.85, 0); g.rotation.z = s * .35; bot.add(g);
+    add(g, tube(.13, .11, .6), white, 0, -.3); add(g, ball(.17), dark, 0, -.68); return g;
+  };
+  arm(-1); const right = arm(1);
+  const ring = add(scene, new T.TorusGeometry(1, .025, 12, 90), glow, 0, -2.25); ring.rotation.x = Math.PI / 2;
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.BufferAttribute(new Float32Array(900).map(() => (Math.random() - .5) * 14), 3));
+  const dust = new T.Points(geo, new T.PointsMaterial({ color: 0xc9a8ff, size: .035, transparent: true, opacity: .7 })); scene.add(dust);
+
+  new ResizeObserver(() => {
+    const w = stage.clientWidth, ht = stage.clientHeight;
+    gl.setSize(w, ht); cam.aspect = w / ht;
+    cam.position.set(0, -.35, Math.max(6.4, 5.2 / cam.aspect)); cam.updateProjectionMatrix();
+  }).observe(stage);
+
+  gl.setAnimationLoop(t => {
+    const s = calm ? 0 : t / 1000;
+    bot.position.y = Math.sin(s * 1.6) * .07;
+    bot.position.x = mood === 'nervous' && !calm ? Math.sin(t / 35) * .025 : 0;
+    head.rotation.y += (look.x * .45 - head.rotation.y) * .06;
+    head.rotation.z += ((mood === 'shy' ? .18 : 0) - head.rotation.z) * .05;
+    dust.rotation.y = s * .03;
+    ring.scale.setScalar(1 + Math.sin(s * 2) * .06);
+    gl.render(scene, cam);
+    const p = bot.localToWorld(new T.Vector3(0, -1.12, .62)).project(cam); // keep the secret button on the chest heart
+    $('#egg').style.left = (p.x + 1) / 2 * stage.clientWidth + 'px';
+    $('#egg').style.top = (1 - p.y) / 2 * stage.clientHeight + 'px';
+  });
+  if (window.gsap) head.rotation.x = .4; // head drooping while asleep
+  wave = () => window.gsap && gsap.timeline()
+    .to(right.rotation, { z: 2.5, duration: .5 })
+    .to(right.rotation, { z: 1.9, duration: .25, repeat: 5, yoyo: true })
+    .to(right.rotation, { z: .35, duration: .5 });
+} catch (e) { $('#stage').prepend('🤖'); } // conversation still works without 3D
+
+/* ---------- Voice and music: on from the first tap (browsers block sound before that) ---------- */
+let sound = true, full = '', timer, finish = () => {};
+let audio, loop, step = 0;
+const voiceButton = $('#voice');
+const chords = [[220, 277.18, 329.63], [185, 220, 277.18], [146.83, 220, 369.99], [164.81, 246.94, 329.63]];
+function chord() {
+  const now = audio.currentTime;
+  chords[step++ % chords.length].forEach(freq => {
+    const osc = audio.createOscillator(), vol = audio.createGain();
+    osc.frequency.value = freq;
+    vol.gain.setValueAtTime(0, now);
+    vol.gain.linearRampToValueAtTime(.03, now + 2); // quiet, so the voice stays clear
+    vol.gain.linearRampToValueAtTime(0, now + 7);
+    osc.connect(vol).connect(audio.destination);
+    osc.start(now); osc.stop(now + 7.1);
+  });
+}
+function music(on) {
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (!Audio) return;
+  audio = audio || new Audio();
+  clearInterval(loop);
+  if (on) { audio.resume(); chord(); loop = setInterval(chord, 5000); }
+  else audio.suspend();
+}
+function say(text) {
+  if (!sound || !window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text.replace(/\p{Extended_Pictographic}/gu, ''));
+  u.pitch = 1.5; speechSynthesis.speak(u);
+}
+voiceButton.onclick = () => {
+  sound = !sound;
+  voiceButton.textContent = sound ? 'Sound on' : 'Sound off';
+  voiceButton.setAttribute('aria-pressed', sound);
+  music(sound);
+  if (sound) say(full); else window.speechSynthesis?.cancel();
+};
+
+/* ---------- Speech bubble and buttons ---------- */
+function talk(text, m, then) {
+  clearInterval(timer); full = text; feel(m); say(text);
+  $('#actions').replaceChildren(); $('#actions').className = ''; $('#after').hidden = true;
+  const chars = [...text]; let i = 0;
+  finish = () => { clearInterval(timer); $('#bubble').textContent = text; talking = false; face(); finish = () => {}; then(); };
+  timer = setInterval(() => {
+    $('#bubble').textContent = chars.slice(0, ++i).join('');
+    talking = i % 6 < 3; face();
+    if (i >= chars.length) finish();
+  }, calm ? 1 : 32);
+}
+$('#bubble').onclick = () => finish(); // tap to skip typing
+function button(label, fn) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = label; b.onclick = fn;
+  $('#actions').append(b); return b;
+}
+
+/* ---------- The story ---------- */
+const steps = [
+  ["Hello there! 👋\nI'm LOVE-BOT, a little robot created by Niraj.\nI've been assigned a very special mission today.", 'happy', 'Nice to meet you'],
+  ['Mission briefing loaded. Please ignore the shaking. It’s a feature.', 'nervous', 'Continue'],
+  ['Can I tell you something?', 'neutral', 'Of course!'],
+  ['My creator is usually busy building websites, experimenting with robotics, and writing code.', 'wink', 'Go on'],
+  ['But recently, someone has been occupying his thoughts.', 'neutral', 'Really?'],
+  ["Actually... there's something my creator wants you to know.", 'shy', 'I’m listening'],
+  ["He really enjoys spending time with you.\nEvery conversation and every little moment has become something special to him.\nSomewhere along the way, he realised that he has started liking you.", 'love', 'Oh!']
+];
+let resume = null, taps = 0; // resume replays the current step after the easter egg
+$('#egg').onclick = () => {
+  if (!resume || ++taps < 3) return;
+  taps = 0; $('#mission').hidden = true;
+  talk('Between us... Niraj spent quite some time making me look this cute. 😂', 'wink', () => button('Back to the mission', resume));
+};
+function run(i) {
+  resume = () => run(i);
+  $('#mission').hidden = i !== 1;
+  if (i === steps.length) return talk('Mission almost complete. One final question!\nWould you like to give Niraj a chance to know you better?', 'shy', () => choices());
+  const [text, m, label] = steps[i];
+  talk(text, m, () => button(label, () => run(i + 1)));
+  if (i === 1) {
+    if (bot) tween(bot.rotation, { y: Math.PI * 2, duration: 1.4, ease: 'back.inOut' });
+    setTimeout(() => $('#conf').textContent = '12%… recalibrating', 1200);
+    setTimeout(() => $('#conf').textContent = '99%', 2800);
+  }
+}
+
+/* ---------- The answer: three equal choices, can be changed ---------- */
+const replies = {
+  yes: ['MISSION SUCCESSFUL! ❤️\nLooks like a new chapter might begin!', 'love'],
+  time: ["Understood! Good things don't need to be rushed.", 'neutral'],
+  friend: ['Message delivered successfully.\nThank you for being honest. Niraj respects your feelings.', 'happy']
+};
+function choices(picked) {
+  $('#actions').className = 'choices';
+  [['yes', "❤️ YES, LET'S SEE!"], ['time', '💭 I NEED SOME TIME.'], ['friend', "🤍 I'D RATHER NOT, BUT I APPRECIATE IT."]]
+    .forEach(([key, label]) => button(label, () => answer(key)).setAttribute('aria-pressed', key === picked));
+}
+function answer(key) {
+  resume = () => answer(key);
+  const [text, m] = replies[key];
+  talk(text, m, () => {
+    choices(key);
+    $('#after').textContent = 'Your answer stays on this screen, so tell Niraj whenever you like.\n— Niraj Kushwaha';
+    $('#after').hidden = false;
+  });
+  if (key === 'time' && head && !calm) tween(head.rotation, { x: .3, duration: .25, repeat: 3, yoyo: true });
+  if (key !== 'yes') return;
+  wave();
+  if (calm) return;
+  if (bot) { tween(bot.rotation, { y: '+=' + Math.PI * 2, duration: 1.2 }); tween(bot.scale, { x: 1.1, y: 1.1, z: 1.1, duration: .25, repeat: 5, yoyo: true }); }
+  for (let i = 0; i < 24; i++) {
+    const el = document.createElement('i');
+    el.className = 'heart'; el.textContent = '💗';
+    el.style.left = Math.random() * 100 + '%'; el.style.animationDelay = Math.random() + 's';
+    el.onanimationend = () => el.remove(); document.body.append(el);
+  }
+}
+
+$('#wake').onclick = e => {
+  e.target.disabled = true; feel('wink');
+  music(sound); say('Hi'); // must run inside the tap so phones allow sound
+  if (head) tween(head.rotation, { x: 0, duration: 1.4, ease: 'elastic.out(1,.5)' });
+  setTimeout(() => { run(0); wave(); }, 1000);
+};
+</script>
+</body>
+</html>
